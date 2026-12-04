@@ -73,6 +73,17 @@ export async function createIdentity({ accountId, provider, providerUserId }) {
   return rows[0];
 }
 
+export async function findOAuthCodeByHash(codeHash) {
+  const rows = await sql`
+    SELECT id, account_id, used_at, expires_at
+    FROM authentication.oauth_codes
+    WHERE code_hash = ${codeHash}
+    LIMIT 1
+  `;
+
+  return rows[0] ?? null;
+}
+
 export async function createOAuthCode({ accountId, codeHash, expiresAt }) {
   const rows = await sql`
     INSERT INTO authentication.oauth_codes (account_id, code_hash, expires_at)
