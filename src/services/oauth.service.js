@@ -6,6 +6,8 @@ import { signAccessToken } from './token.service.js';
 import {
   createState,
   consumeState,
+  findStateByHash,
+  releaseState,
   findIdentity,
   createIdentity,
   createOAuthCode,
@@ -47,50 +49,123 @@ export async function startAuthorization(providerName) {
  * uso (5 minutos) que el cliente cambiará por el JWT.
  */
 export async function handleCallback(providerName, { code, state, error }) {
-  const provider = createOAuthProvider(providerName);
-
   if (error) {
-    throw new AppError('El usuario canceló o rechazó el ingreso con el proveedor', 400);
-  }
-
-  if (!code || !state) {
-    throw new AppError('La respuesta del proveedor OAuth está incompleta', 400);
-  }
-
-  const consumed = await consumeState({
-    provider: provider.name,
-    stateHash: sha256(state)
-  });
-
-  if (!consumed) {
-    throw new AppError('El parámetro state es inválido o venció', 400);
-  }
-
-  const accessToken = await provider.exchangeCodeForToken(code);
-  const profile = await provider.fetchProfile(accessToken);
-
-  if (!profile.providerUserId) {
-    throw new AppError('El proveedor no entregó un identificador de usuario', 400);
-  }
-
-  if (!profile.email) {
     throw new AppError(
-      'El proveedor no entregó un correo electrónico. No es posible iniciar sesión.',
+      'El usuario canceló o rechazó el ingreso con el proveedor',
       400
     );
   }
 
-  const account = await findOrCreateOAuthAccount(profile);
+  if (!code || !state) {
+    throw new AppError(
+      'La respuesta del proveedor OAuth está incompleta',
+      400
+    );
+  }
 
-  const oneTimeCode = randomBytes(32).toString('hex');
+  const providerEsperado = String(providerName || '').toLowerCase();
+  const stateHash = sha256(state);
 
-  await createOAuthCode({
-    accountId: account.id,
-    codeHash: sha256(oneTimeCode),
-    expiresAt: new Date(Date.now() + 5 * 60 * 1000)
-  });
+  const consumed = await consumeState({ stateHash });
 
-  return { code: oneTimeCode, account };
+  if (!consumed) {
+    const existing = await findStateByHash(stateHash);
+    const motivo = !existing
+      ? 'no_encontrado'
+      : existing.used_at
+        ? 'ya_usado'
+        : new Date(existing.expires_at).getTime() <= Date.now()
+          ? 'vencido'
+          : 'no_coincide';
+
+    console.warn(
+      '[srv-autenticacion] OAuth state rechazado',
+      JSON.stringify({
+        motivo,
+        proveedorRuta: providerEsperado,
+        stateHash: stateHash.slice(0, 8)
+      })
+    );
+
+    if (motivo === 'ya_usado') {
+      throw new AppError(
+        'El enlace de ingreso ya fue utilizado. Inicia el proceso nuevamente.',
+        400
+      );
+    }
+
+    if (motivo === 'vencido') {
+      throw new AppError(
+        'El enlace de ingreso venció. Inicia el proceso nuevamente.',
+        400
+      );
+    }
+
+    throw new AppError('El parámetro state es inválido o venció', 400);
+  }
+
+  const proveedorState = consumed.provider;
+
+  if (proveedorState !== providerEsperado) {
+    console.warn(
+      '[srv-autenticacion] OAuth state de otro proveedor; se usa el proveedor almacenado',
+      JSON.stringify({
+        proveedorRuta: providerEsperado,
+        proveedorState,
+        stateHash: stateHash.slice(0, 8)
+      })
+    );
+  }
+
+  let codigoCreado = false;
+
+  try {
+    const provider = createOAuthProvider(proveedorState);
+
+    const accessToken = await provider.exchangeCodeForToken(code);
+    const profile = await provider.fetchProfile(accessToken);
+
+    if (!profile.providerUserId) {
+      throw new AppError(
+        'El proveedor no entregó un identificador de usuario',
+        400
+      );
+    }
+
+    if (!profile.email) {
+      throw new AppError(
+        'El proveedor no entregó un correo electrónico. No es posible iniciar sesión.',
+        400
+      );
+    }
+
+    const account = await findOrCreateOAuthAccount(profile);
+
+    const oneTimeCode = randomBytes(32).toString('hex');
+
+    await createOAuthCode({
+      accountId: account.id,
+      codeHash: sha256(oneTimeCode),
+      expiresAt: new Date(Date.now() + 5 * 60 * 1000)
+    });
+
+    codigoCreado = true;
+
+    return { code: oneTimeCode, account };
+  } catch (caught) {
+    if (!codigoCreado) {
+      try {
+        await releaseState(consumed.id);
+      } catch (releaseError) {
+        console.error(
+          '[srv-autenticacion] No fue posible liberar el state consumido',
+          releaseError
+        );
+      }
+    }
+
+    throw caught;
+  }
 }
 
 async function findOrCreateOAuthAccount(profile) {
