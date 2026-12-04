@@ -3,10 +3,12 @@ import cors from 'cors';
 import helmet from 'helmet';
 
 import authRoutes from './routes/auth.routes.js';
+import { requestContext } from './middlewares/request-context.js';
 import { notFoundHandler, errorHandler } from './utils/errors.js';
 
 const app = express();
 
+app.use(requestContext);
 app.use(helmet());
 
 const corsOrigin = process.env.CORS_ORIGIN;

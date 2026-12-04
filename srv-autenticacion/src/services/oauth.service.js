@@ -1,13 +1,15 @@
-import { randomBytes, createHash } from 'node:crypto';
+import { randomBytes, createHash, createHmac } from 'node:crypto';
 import { AppError } from '../utils/errors.js';
 import { Account } from '../domain/account.js';
 import { createOAuthProvider } from './oauth/providers.js';
 import { signAccessToken } from './token.service.js';
+import { getRequestId } from '../middlewares/request-context.js';
 import {
   createState,
   consumeState,
   findStateByHash,
   releaseState,
+  findOAuthCodeByHash,
   findIdentity,
   createIdentity,
   createOAuthCode,
@@ -22,6 +24,50 @@ import {
 
 function sha256(value) {
   return createHash('sha256').update(value).digest('hex');
+}
+
+/**
+ * El código propio de un solo uso se deriva del state y del código del
+ * proveedor. Así, una entrega duplicada del mismo callback (mismo state
+ * y mismo código del proveedor) puede recuperar el mismo código sin
+ * reutilizar el state, mientras que un state usado con otro código del
+ * proveedor produce un valor distinto y se rechaza.
+ */
+function buildOneTimeCode(stateHash, providerCodeHash) {
+  const secret = process.env.JWT_SECRET;
+
+  if (!secret) {
+    throw new AppError(
+      'El servidor no tiene configurado el secreto para los códigos OAuth',
+      503
+    );
+  }
+
+  return createHmac('sha256', secret)
+    .update(`${stateHash}:${providerCodeHash}`)
+    .digest('hex');
+}
+
+/**
+ * En una entrega concurrente, el primer callback puede estar todavía
+ * creando el código cuando llega el duplicado. Se reintenta la lectura
+ * unos instantes para no rechazar una autorización que sí está en curso.
+ */
+async function findOAuthCodeWithRetry(codeHash) {
+  const attempts = 8;
+  const delayMs = 300;
+
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    const row = await findOAuthCodeByHash(codeHash);
+
+    if (row || attempt === attempts) {
+      return row;
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
+  }
+
+  return null;
 }
 
 /**
@@ -63,8 +109,12 @@ export async function handleCallback(providerName, { code, state, error }) {
     );
   }
 
+  const requestId = getRequestId();
   const providerEsperado = String(providerName || '').toLowerCase();
   const stateHash = sha256(state);
+  const providerCodeHash = sha256(String(code));
+  const oneTimeCode = buildOneTimeCode(stateHash, providerCodeHash);
+  const oneTimeCodeHash = sha256(oneTimeCode);
 
   const consumed = await consumeState({ stateHash });
 
@@ -81,6 +131,7 @@ export async function handleCallback(providerName, { code, state, error }) {
     console.warn(
       '[srv-autenticacion] OAuth state rechazado',
       JSON.stringify({
+        requestId,
         motivo,
         proveedorRuta: providerEsperado,
         stateHash: stateHash.slice(0, 8)
@@ -88,6 +139,34 @@ export async function handleCallback(providerName, { code, state, error }) {
     );
 
     if (motivo === 'ya_usado') {
+      // Entrega duplicada de la MISMA autorización (mismo state y mismo
+      // código del proveedor): se devuelve el mismo código de un solo uso
+      // que ya se había emitido, sin volver a consumir ni reutilizar el state.
+      const replay = await findOAuthCodeWithRetry(oneTimeCodeHash);
+
+      if (
+        replay &&
+        !replay.used_at &&
+        new Date(replay.expires_at).getTime() > Date.now()
+      ) {
+        const row = await findAccountById(replay.account_id);
+
+        if (row) {
+          console.info(
+            '[srv-autenticacion] OAuth callback duplicado; se reutiliza el código de la misma autorización',
+            JSON.stringify({
+              requestId,
+              motivo: 'replay_idempotente',
+              proveedorRuta: providerEsperado,
+              stateHash: stateHash.slice(0, 8)
+            })
+          );
+
+          return { code: oneTimeCode, account: new Account(row) };
+        }
+      }
+
+      // State usado con otro código del proveedor, o código ya canjeado/vencido.
       throw new AppError(
         'El enlace de ingreso ya fue utilizado. Inicia el proceso nuevamente.',
         400
@@ -110,6 +189,7 @@ export async function handleCallback(providerName, { code, state, error }) {
     console.warn(
       '[srv-autenticacion] OAuth state de otro proveedor; se usa el proveedor almacenado',
       JSON.stringify({
+        requestId,
         proveedorRuta: providerEsperado,
         proveedorState,
         stateHash: stateHash.slice(0, 8)
@@ -141,11 +221,9 @@ export async function handleCallback(providerName, { code, state, error }) {
 
     const account = await findOrCreateOAuthAccount(profile);
 
-    const oneTimeCode = randomBytes(32).toString('hex');
-
     await createOAuthCode({
       accountId: account.id,
-      codeHash: sha256(oneTimeCode),
+      codeHash: oneTimeCodeHash,
       expiresAt: new Date(Date.now() + 5 * 60 * 1000)
     });
 
