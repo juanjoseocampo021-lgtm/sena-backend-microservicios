@@ -16,18 +16,37 @@ export async function createState({ provider, stateHash, expiresAt }) {
   return rows[0];
 }
 
-export async function consumeState({ provider, stateHash }) {
+export async function consumeState({ stateHash }) {
   const rows = await sql`
     UPDATE authentication.oauth_states
     SET used_at = NOW()
-    WHERE provider = ${provider}
-      AND state_hash = ${stateHash}
+    WHERE state_hash = ${stateHash}
       AND used_at IS NULL
       AND expires_at > NOW()
-    RETURNING id
+    RETURNING id, provider
   `;
 
   return rows[0] ?? null;
+}
+
+export async function findStateByHash(stateHash) {
+  const rows = await sql`
+    SELECT id, provider, used_at, expires_at
+    FROM authentication.oauth_states
+    WHERE state_hash = ${stateHash}
+    LIMIT 1
+  `;
+
+  return rows[0] ?? null;
+}
+
+export async function releaseState(stateId) {
+  await sql`
+    UPDATE authentication.oauth_states
+    SET used_at = NULL
+    WHERE id = ${stateId}
+      AND used_at IS NOT NULL
+  `;
 }
 
 export async function findIdentity(provider, providerUserId) {
