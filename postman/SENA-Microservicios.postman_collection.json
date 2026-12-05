@@ -1,13 +1,13 @@
 {
   "info": {
     "name": "SENA - Backend Microservicios",
-    "description": "Coleccion de pruebas del backend (autenticacion, gestion y reportes). Cambia las variables authUrl, gestionUrl y reportesUrl por tus direcciones desplegadas.",
+    "description": "Coleccion de pruebas del backend (autenticacion, gestion y reportes). Por defecto apunta a los servicios desplegados en Render; puedes cambiar authUrl, gestionUrl y reportesUrl por localhost. Las variables email y password son datos ficticios de prueba.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
-    { "key": "authUrl", "value": "http://localhost:3001" },
-    { "key": "gestionUrl", "value": "http://localhost:3000" },
-    { "key": "reportesUrl", "value": "http://localhost:3002" },
+    { "key": "authUrl", "value": "https://sena-auth-api.onrender.com" },
+    { "key": "gestionUrl", "value": "https://sena-gestion-api.onrender.com" },
+    { "key": "reportesUrl", "value": "https://sena-reportes-api.onrender.com" },
     { "key": "token", "value": "" },
     { "key": "nombre", "value": "Cuenta de Prueba" },
     { "key": "email", "value": "cuenta.prueba@example.com" },

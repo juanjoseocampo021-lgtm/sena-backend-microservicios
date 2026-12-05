@@ -9,6 +9,20 @@ Fichas 3406204 y 3406211 · Instructor Mauricio Rivero · SENA 2026.
 
 ---
 
+## Enlaces de despliegue (Render)
+
+| Servicio | URL pública | Health check |
+| --- | --- | --- |
+| Autenticación | <https://sena-auth-api.onrender.com> | <https://sena-auth-api.onrender.com/health> |
+| Gestión de personal | <https://sena-gestion-api.onrender.com> | <https://sena-gestion-api.onrender.com/health> |
+| Reportes | <https://sena-reportes-api.onrender.com> | <https://sena-reportes-api.onrender.com/health> |
+
+> Los servicios gratuitos de Render se suspenden tras 15 minutos sin tráfico y
+> tardan unos segundos en despertar. El cliente de reportes reintenta una vez y
+> usa un timeout amplio.
+
+---
+
 ## 1. Arquitectura
 
 ```text
@@ -49,11 +63,9 @@ Reglas:
 
 | Servicio | Rama | Puerto local | Despliegue | URL pública |
 | --- | --- | --- | --- | --- |
-| Autenticación | `srv-autenticacion` | 3001 | Render / Vercel | _(completar)_ |
-| Gestión de personal | `srv-gestion` | 3000 | Render / Vercel | _(completar)_ |
-| Reportes | `srv-reportes` | 3002 | Render / Vercel | _(completar)_ |
-
-> Reemplaza `_(completar)_` con las direcciones HTTPS reales después del despliegue.
+| Autenticación | `srv-autenticacion` | 3001 | Render | <https://sena-auth-api.onrender.com> |
+| Gestión de personal | `srv-gestion` | 3000 | Render | <https://sena-gestion-api.onrender.com> |
+| Reportes | `srv-reportes` | 3002 | Render | <https://sena-reportes-api.onrender.com> |
 
 Ramas del repositorio:
 
@@ -61,6 +73,9 @@ Ramas del repositorio:
 - `srv-autenticacion`: solo el microservicio de autenticación (en la raíz).
 - `srv-gestion`: solo el microservicio de gestión (en la raíz).
 - `srv-reportes`: solo el microservicio de reportes (en la raíz).
+
+Las ramas de servicio se generan con `git subtree split -P srv-<servicio>` y se
+despliegan de forma independiente en Render. `main` es la fuente del monorepo.
 
 ---
 
@@ -72,14 +87,14 @@ Se usa Supabase únicamente como base de datos. **No** se usa Supabase Auth.
   `oauth_states`, `oauth_codes`.
 - Esquema `personal_management`: `usuario`, `telefono`, `red_social`, `perfil_social`.
 
-Scripts en `database/`:
+Scripts en `database/` (ejecutar en este orden):
 
 | Archivo | Contenido |
 | --- | --- |
 | `01_create_schemas.sql` | Crea los dos esquemas. |
 | `02_authentication.sql` | Tablas de autenticación. |
 | `03_personal_management.sql` | Tablas de personal. |
-| `04_seed_test_data.sql` | Datos ficticios de ejemplo. |
+| `04_seed_test_data.sql` | Datos ficticios de ejemplo (idempotente). |
 
 Conexión:
 
@@ -113,33 +128,23 @@ cp .env.example .env      # JWT_SECRET y GESTION_SERVICE_URL
 npm start                 # http://localhost:3002
 ```
 
-Cada servicio responde en `GET /` y `GET /health` que está activo.
+Cada servicio expone `GET /` y `GET /health` para verificar que está activo.
 
 ---
 
-## 5. Despliegue (Render o Vercel)
-
-### Render (recomendado)
+## 5. Despliegue en Render
 
 1. Crea un **Web Service** por microservicio.
 2. Conecta el repositorio y selecciona la rama correspondiente
    (`srv-autenticacion`, `srv-gestion`, `srv-reportes`).
 3. Build Command: `npm install`. Start Command: `npm start`.
 4. En **Environment** agrega las variables de entorno (ver sección 6).
-5. Copia la URL pública HTTPS de cada servicio y actualiza:
-   - `GESTION_SERVICE_URL` en `srv-reportes`.
-   - `GOOGLE_CALLBACK_URL` y `FACEBOOK_CALLBACK_URL` en `srv-autenticacion`.
-   - `APP_REDIRECT_URL` y `PUBLIC_BASE_URL`.
-
-### Vercel
-
-1. Un proyecto por microservicio.
-2. En *Settings → Environments → Production → Branch Tracking* selecciona la rama.
-3. Usa el dominio de producción (las URLs de preview pueden pedir login).
-4. Para Supabase usa el Transaction Pooler (puerto `6543`).
-
-> Los servicios gratuitos de Render se suspenden tras 15 minutos sin tráfico y
-> tardan en despertar. El servicio de reportes reintenta y usa un timeout amplio.
+5. Configura las URLs reales:
+   - `GESTION_SERVICE_URL=https://sena-gestion-api.onrender.com` en reportes.
+   - `GOOGLE_CALLBACK_URL=https://sena-auth-api.onrender.com/api/auth/google/callback`.
+   - `FACEBOOK_CALLBACK_URL=https://sena-auth-api.onrender.com/api/auth/facebook/callback`.
+   - `PUBLIC_BASE_URL=https://sena-auth-api.onrender.com` y
+     `APP_REDIRECT_URL=https://sena-auth-api.onrender.com/api/auth/oauth/resultado`.
 
 ---
 
@@ -150,6 +155,7 @@ Cada servicio responde en `GET /` y `GET /health` que está activo.
 | Variable | Uso |
 | --- | --- |
 | `PORT` | Puerto. |
+| `PUBLIC_BASE_URL` | URL pública base (`https://sena-auth-api.onrender.com` en producción). |
 | `DATABASE_URL` | PostgreSQL (esquema `authentication`). |
 | `JWT_SECRET` | Firma HS256 (compartido). |
 | `JWT_EXPIRES_IN` | Duración del token (ej. `1h`). |
@@ -158,11 +164,10 @@ Cada servicio responde en `GET /` y `GET /health` que está activo.
 | `EMAILJS_PUBLIC_KEY` | EmailJS. |
 | `EMAILJS_PRIVATE_KEY` | EmailJS. |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | OAuth Google. |
-| `GOOGLE_CALLBACK_URL` | `https://TU-SERVICIO/api/auth/google/callback`. |
+| `GOOGLE_CALLBACK_URL` | `https://sena-auth-api.onrender.com/api/auth/google/callback`. |
 | `FACEBOOK_APP_ID` / `FACEBOOK_APP_SECRET` | OAuth Facebook. |
-| `FACEBOOK_CALLBACK_URL` | `https://TU-SERVICIO/api/auth/facebook/callback`. |
-| `APP_REDIRECT_URL` | Destino del callback (`/api/auth/oauth/resultado` o `miapp://auth`). |
-| `PUBLIC_BASE_URL` | URL pública base. |
+| `FACEBOOK_CALLBACK_URL` | `https://sena-auth-api.onrender.com/api/auth/facebook/callback`. |
+| `APP_REDIRECT_URL` | Destino del callback (`https://sena-auth-api.onrender.com/api/auth/oauth/resultado` o `miapp://auth`). |
 | `CORS_ORIGIN` | Orígenes permitidos o `*`. |
 
 ### srv-gestion
@@ -180,7 +185,7 @@ Cada servicio responde en `GET /` y `GET /health` que está activo.
 | --- | --- |
 | `PORT` | Puerto. |
 | `JWT_SECRET` | Igual al de autenticación. |
-| `GESTION_SERVICE_URL` | URL HTTPS de `srv-gestion`. |
+| `GESTION_SERVICE_URL` | `https://sena-gestion-api.onrender.com`. |
 | `GESTION_TIMEOUT_MS` | Timeout de la llamada (por defecto 15000). |
 | `CORS_ORIGIN` | Orígenes permitidos o `*`. |
 
@@ -189,7 +194,40 @@ Nunca subas `.env` ni claves reales al repositorio. Cada servicio incluye
 
 ---
 
-## 7. Configuración de terceros
+## 7. Configuración OAuth 2.0 y EmailJS
+
+### Google OAuth 2.0
+
+1. Google Cloud Console → *APIs & Services → OAuth consent screen*.
+2. *Credentials → Create credentials → OAuth client ID → Web application*.
+3. *Authorized redirect URI*:
+   `https://sena-auth-api.onrender.com/api/auth/google/callback`.
+4. Copia Client ID y Client Secret a `.env`.
+5. Agrega tu correo como usuario de prueba mientras la app está en pruebas.
+
+### Facebook OAuth 2.0
+
+1. Meta for Developers → *Create App* → producto *Facebook Login*.
+2. *Facebook Login → Settings → Valid OAuth Redirect URIs*:
+   `https://sena-auth-api.onrender.com/api/auth/facebook/callback`.
+3. Copia App ID y App Secret a `.env`.
+4. En modo desarrollo solo ingresan cuentas con un rol en la app.
+
+### Flujo Authorization Code
+
+1. El cliente abre `GET /api/auth/google` o `GET /api/auth/facebook`.
+2. El proveedor redirige al callback con `code` y `state`.
+3. El servicio valida el `state` (un solo uso, 10 minutos), canjea el `code` y
+   entrega un **código propio de un solo uso** (5 minutos).
+4. El cliente envía `POST /api/auth/oauth/token` con `{ "codigo": "..." }` y
+   recibe el JWT.
+
+> Si el navegador entrega el callback dos veces, el servicio es idempotente:
+> con el mismo `state` y el mismo `code` del proveedor devuelve el mismo código
+> de un solo uso. Un `state` usado con otro `code` se rechaza. Cada petición
+> incluye `X-Request-Id` para correlacionar los logs.
+
+> Si Facebook no entrega el correo, el servicio responde con un error claro.
 
 ### EmailJS (backend)
 
@@ -200,24 +238,6 @@ Nunca subas `.env` ni claves reales al repositorio. Cada servicio incluye
 4. Copia Service ID, Template ID, Public Key y Private Key a `.env`.
 5. El envío se hace desde el backend con `@emailjs/nodejs`.
 
-### Google OAuth 2.0
-
-1. Google Cloud Console → *APIs & Services → OAuth consent screen*.
-2. *Credentials → Create credentials → OAuth client ID → Web application*.
-3. *Authorized redirect URI*: `https://TU-SERVICIO/api/auth/google/callback`.
-4. Copia Client ID y Client Secret a `.env`.
-5. Agrega tu correo como usuario de prueba mientras la app está en pruebas.
-
-### Facebook OAuth 2.0
-
-1. Meta for Developers → *Create App* → producto *Facebook Login*.
-2. *Facebook Login → Settings → Valid OAuth Redirect URIs*:
-   `https://TU-SERVICIO/api/auth/facebook/callback`.
-3. Copia App ID y App Secret a `.env`.
-4. En modo desarrollo solo ingresan cuentas con un rol en la app.
-
-> Si Facebook no entrega el correo, el servicio responde con un error claro.
-
 ---
 
 ## 8. Endpoints
@@ -226,7 +246,7 @@ Nunca subas `.env` ni claves reales al repositorio. Cada servicio incluye
 
 | Método y ruta | Entrada | Resultado |
 | --- | --- | --- |
-| `POST /registro` | `name`, `email`, `password` | `201` y envío de verificación; `409` si existe. |
+| `POST /registro` (alias `/register`) | `name`, `email`, `password` | `201` y envío de verificación; `409` si existe. |
 | `POST /verificar` o `GET /verificar` | `email`, `code` | `200`; `400` inválido/vencido; `429` intentos. |
 | `POST /reenviar-verificacion` | `email` | `200`. |
 | `POST /login` | `email`, `password` | `200` con token; `401`; `403` sin verificar. |
@@ -234,7 +254,7 @@ Nunca subas `.env` ni claves reales al repositorio. Cada servicio incluye
 | `GET /facebook` · `/facebook/callback` | — | Redirección con código de un solo uso. |
 | `POST /oauth/token` | `codigo` | `200` con JWT; `401` si es inválido/usado/vencido. |
 | `GET /oauth/resultado` | `codigo` | Página HTML de prueba. |
-| `GET /perfil` | Bearer token | `200` con datos de la cuenta (sin datos sensibles). |
+| `GET /perfil` · `GET /me` | Bearer token | `200` con datos de la cuenta (sin datos sensibles). |
 
 ### Gestión de personal (`/api`, todas con Bearer token)
 
@@ -279,7 +299,25 @@ verificar, `404` no encontrado, `409` duplicado/relacionado, `500` interno,
 
 ---
 
-## 10. Reporte PDF
+## 10. Pruebas
+
+`srv-autenticacion` incluye pruebas con el runner nativo de Node (`node --test`):
+
+```bash
+cd srv-autenticacion
+npm test                          # pruebas de proveedores OAuth (sin BD)
+RUN_DB_TESTS=1 npm test           # integración con la BD de .env (limpia sus datos)
+```
+
+Las pruebas de integración cubren: consumo único del `state`, replay idempotente
+del callback, rechazo de un `state` usado con otro código, proveedor guardado,
+Google, error de canje con liberación del `state`, canje del código de un solo
+uso y login tradicional. Al finalizar eliminan las cuentas, estados y códigos de
+prueba.
+
+---
+
+## 11. Reporte PDF
 
 - Paquete: **`pdfkit`** (declarado en `dependencies` de `srv-reportes`).
 - Instalación: `npm install pdfkit` (ya incluido en `package.json`).
@@ -289,23 +327,50 @@ verificar, `404` no encontrado, `409` duplicado/relacionado, `500` interno,
 - Paginación “Página X de Y”, tildes y eñes correctas.
 - PDF de ejemplo: `docs/reporte_ejemplo.pdf` (generado con
   `node scripts/generate-sample-pdf.mjs`).
+- Endpoint público: `GET https://sena-reportes-api.onrender.com/api/reportes/personas`.
 
 ---
 
-## 11. Colección Postman
+## 12. Colección Postman
 
-`postman/SENA-Microservicios.postman_collection.json`. Variables:
-`authUrl`, `gestionUrl`, `reportesUrl`, `token`, `email`, `password`, `nombre`,
-`codigo`, `personaId`, `telefonoId`, `redSocialId`.
+`postman/SENA-Microservicios.postman_collection.json`. Por defecto apunta a los
+servicios desplegados:
 
-Incluye casos correctos y de error (401, 404, 409). El login guarda el token
-automáticamente en la variable `token`.
+| Variable | Valor por defecto |
+| --- | --- |
+| `authUrl` | `https://sena-auth-api.onrender.com` |
+| `gestionUrl` | `https://sena-gestion-api.onrender.com` |
+| `reportesUrl` | `https://sena-reportes-api.onrender.com` |
+
+Otras variables: `token` (se llena con el login), `email`, `password`, `nombre`,
+`codigo`, `personaId`, `telefonoId`, `redSocialId`. Los datos de `email` y
+`password` son ficticios de prueba.
+
+Incluye casos correctos y de error (400, 401, 404, 409). El login y el canje OAuth
+guardan el token automáticamente en la variable `token`.
 
 ---
 
-## 12. Evidencias y entrega
+## 13. Seguridad
 
-- Capturas en `docs/evidencias/` (ver `docs/evidencias/README.md`).
-- PDF de ejemplo: `docs/reporte_ejemplo.pdf`.
+- `.env` y `.env.*` están en `.gitignore`; solo se versionan los `.env.example`
+  con placeholders. Nunca se suben contraseñas, tokens ni claves privadas reales.
+- Contraseñas con `bcrypt`; JWT HS256 firmado por autenticación y verificado por
+  gestión y reportes.
+- Rate limit en verificación de correo y canje de código OAuth.
+- OAuth: `state` de un solo uso (10 min), código de un solo uso (5 min) y
+  callback idempotente ante entregas duplicadas. `X-Request-Id` en cada respuesta
+  y en los logs de rechazo/replay.
+- Las capturas de `docs/evidencias/` pueden mostrar JWT de prueba; son tokens
+  temporales ya vencidos, no credenciales vigentes.
+
+---
+
+## 14. Evidencias y entrega
+
+- Índice de capturas: [`docs/evidencias/README.md`](docs/evidencias/README.md).
+- Despliegue de los tres servicios, registro/errores, login tradicional, Google,
+  Facebook, gestión de personal, manejo de errores y PDF.
+- PDF de ejemplo: [`docs/reporte_ejemplo.pdf`](docs/reporte_ejemplo.pdf).
 - Cuenta de prueba verificada: se entrega por un medio privado (no en el repo).
 - Historial de commits progresivo con mensajes descriptivos.
